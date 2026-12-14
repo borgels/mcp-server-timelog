@@ -587,23 +587,25 @@ export async function projectBudgetStatus(
     actualHours: number;
     remainingHours: number;
     share: number;
+    ratio: number;
   }> = [];
   for (const item of items) {
     if (!isObject(item)) continue;
     read += 1;
     const budget = hoursValue(item.BudgetWorkHours);
     const actual = hoursValue(item.ProjectActualHours);
-    if (budget === undefined || budget <= 0) {
+    // In whole hundredths, so budget, actual and remaining always add up. A budget below half a hundredth is none.
+    const budgetH = budget === undefined ? 0 : Math.round(budget * 100);
+    if (budgetH <= 0) {
       withoutBudget += 1;
       continue;
     }
     withBudget += 1;
-    // In whole hundredths, so budget, actual and remaining always add up.
-    const budgetH = Math.round(budget * 100);
     const actualH = actual !== undefined && actual > 0 ? Math.round(actual * 100) : 0;
     if (actualH > budgetH) over += 1;
-    const share = Math.round((actualH / budgetH) * 10_000) / 10_000;
-    if (share < minShare) continue;
+    // The threshold and the order use the exact ratio; the answer shows it rounded to four decimals.
+    const ratio = actualH / budgetH;
+    if (ratio < minShare) continue;
     near.push({
       projectId: idText(item.ProjectId),
       name: textOf(item.Name),
@@ -614,10 +616,11 @@ export async function projectBudgetStatus(
       budgetHours: fromHundredths(budgetH),
       actualHours: fromHundredths(actualH),
       remainingHours: fromHundredths(budgetH - actualH),
-      share,
+      share: Math.round(ratio * 10_000) / 10_000,
+      ratio,
     });
   }
-  near.sort((a, b) => b.share - a.share || b.actualHours - a.actualHours || (a.name ?? '').localeCompare(b.name ?? '', 'da'));
+  near.sort((a, b) => b.ratio - a.ratio || b.actualHours - a.actualHours || (a.name ?? '').localeCompare(b.name ?? '', 'da'));
   // An answer that is not TimeLog's list (no Entities and no count of none) is not called complete.
   const complete = isObject(body) && (Array.isArray(body.Entities) || (isObject(body.Properties) && String(body.Properties.ProjectsCount ?? '') === '0'));
   return {
@@ -629,7 +632,7 @@ export async function projectBudgetStatus(
     overBudgetCount: over,
     nearBudgetCount: near.length,
     rowsTotal: near.length,
-    rows: near.slice(0, limit),
+    rows: near.slice(0, limit).map(({ ratio: _ratio, ...row }) => row),
   };
 }
 

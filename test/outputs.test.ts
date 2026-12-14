@@ -364,6 +364,18 @@ describe('project_budget_status', () => {
     expect(result.structuredContent).toMatchObject({ complete: true, projectCount: 0, withBudgetCount: 0, rows: [] });
   });
 
+  it('compares the exact share with the threshold, and takes a budget that rounds to nothing as none', async () => {
+    const { gw } = gateway({
+      [`GET ${BASE}/api/v2/projects`]: { body: v2([project(1, 'Just under', 10000, 7999.99), project(2, 'Tiny', 0.001, 5), project(3, 'At', 10, 8)]) },
+    });
+    const result = await gw.callTool('project_budget_status', {});
+    expect(validatorFor('project_budget_status')(result.structuredContent)).toBe(true);
+    const data = result.structuredContent as { rows: Array<{ name: string }>; withBudgetCount: number; withoutBudgetCount: number };
+    expect(data.rows.map(r => r.name)).toEqual(['At']);
+    expect(data.withBudgetCount).toBe(2);
+    expect(data.withoutBudgetCount).toBe(1);
+  });
+
   it('refuses a share or limit out of range before anything is sent', async () => {
     const { gw, fetchImpl } = gateway({});
     expect((await gw.callTool('project_budget_status', { minShare: -1 })).isError).toBe(true);
