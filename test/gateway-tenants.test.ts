@@ -186,6 +186,7 @@ const SAMPLE_INPUTS: Record<string, Record<string, unknown>> = {
   get_time_registration: { timeRegistrationId: 77 },
   time_summary: { fromDate: '2026-11-02', toDate: '2026-11-06' },
   timesheet_status: { fromDate: '2026-11-02', toDate: '2026-11-30' },
+  project_budget_status: { minShare: 0.5 },
   register_time: { taskId: 5, date: '2026-11-03', hours: 1.5 },
   update_time: { timeRegistrationId: 77, hours: 2 },
   create_task: { projectId: 1, name: 'New task', parentTaskId: 5 },

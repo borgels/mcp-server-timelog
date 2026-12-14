@@ -114,3 +114,31 @@ export const timesheetStatusOutputShape = {
     )
     .describe('One row per employee, by name.'),
 };
+
+/** The answer of timelog_project_budget_status: projects against their hour budget, nearest or over it first. */
+export const projectBudgetStatusOutputShape = {
+  complete: z.boolean().describe('False when TimeLog did not give every project (it gives one unpaged list, so normally true).'),
+  minShare: z.number().min(0).describe('The share of the budget used from which a project is listed (the input, default 0.8).'),
+  projectCount: count().describe('Projects read (active only, unless inactive ones were asked for).'),
+  withBudgetCount: count().describe('Projects with an hour budget above 0.'),
+  withoutBudgetCount: count().describe('Projects without an hour budget; they are not in rows.'),
+  overBudgetCount: count().describe('Projects that have used more hours than their budget.'),
+  nearBudgetCount: count().describe('Projects at or above minShare of their budget, over budget included.'),
+  rowsTotal: count().describe('Projects that qualify for rows (nearBudgetCount); rowsTotal minus rows is how many more there are.'),
+  rows: z
+    .array(
+      z.strictObject({
+        projectId: id().describe('ProjectId (the number TimeLog uses in other calls).'),
+        name: name().describe('Project name.'),
+        number: name().describe('Project number.'),
+        customerName: name().describe('Customer name.'),
+        projectManagerName: name().describe('Project manager (display name).'),
+        statusName: name().describe("The project's status in TimeLog's own (localized) words."),
+        budgetHours: hours().describe('The hour budget of the project (BudgetWorkHours).'),
+        actualHours: hours().describe('Hours registered on the project (ProjectActualHours).'),
+        remainingHours: z.number().describe('Budget minus actual; negative when over budget.'),
+        share: z.number().min(0).describe('Actual hours divided by budget hours, rounded to four decimals (1 = all used).'),
+      }),
+    )
+    .describe('Projects at or above minShare of their hour budget, highest share first, at most limit.'),
+};

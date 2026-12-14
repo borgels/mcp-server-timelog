@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Ajv } from 'ajv';
 import { createTimelogGateway, timelogGatewayTools, timelogToolCatalog } from '../src/gateway.js';
 import { findTool, mcpToolResult, OUTPUT_NOT_IN_FORM_NOTE } from '../src/tools/timelog.js';
-import { BASE, connect, gateway } from './helpers.js';
+import { BASE, connect, gateway, texts } from './helpers.js';
 
 /**
  * The fixed answer forms (src/timelog/outputs.ts): declared in the catalog and on the MCP server, every answer checked
@@ -20,7 +20,7 @@ afterEach(() => {
   process.env = { ...originalEnv };
 });
 
-const WITH_FORM = ['time_summary', 'timesheet_status'];
+const WITH_FORM = ['time_summary', 'timesheet_status', 'project_budget_status'];
 
 const list = (entities: Array<Record<string, unknown>>, properties: Record<string, string> = {}) => ({
   Properties: { TotalRecord: String(entities.length), TotalPage: '1', PageNumber: '1', ...properties },
@@ -51,7 +51,7 @@ function validatorFor(name: string) {
 }
 
 describe('catalog and MCP server declare the forms', () => {
-  it('only time_summary and timesheet_status have an outputSchema, an object schema without format or $schema', () => {
+  it('only time_summary, timesheet_status and project_budget_status have an outputSchema, an object schema without format or $schema', () => {
     for (const entry of timelogToolCatalog) {
       if (!WITH_FORM.includes(entry.name)) {
         expect(entry, entry.name).not.toHaveProperty('outputSchema');
@@ -277,3 +277,97 @@ function createPaged(pages: unknown[], onCall: () => void) {
   };
   return createTimelogGateway({ apiKey: 'tttt-gggg-wwww-vvvv-1', baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch, maxAttempts: 1, policy: {} });
 }
+
+describe('project_budget_status', () => {
+  const v2 = (projects: Array<Record<string, unknown>>) => ({
+    Properties: { ProjectsCount: String(projects.length), TotalBudgetWorkHours: '0', TotalProjectActualHours: '0' },
+    Entities: projects.map(p => ({ Properties: p, Links: [], Actions: [] })),
+    Links: [],
+  });
+  const project = (id: number, name: string, budget: number, actual: number, over: Record<string, unknown> = {}) => ({
+    Id: `00000000-0000-4000-8000-00000000000${id}`,
+    ProjectId: id,
+    Name: name,
+    No: `P-${id}`,
+    CustomerName: 'Fjordby Byg A/S',
+    ProjectManagerId: 4,
+    ProjectManagerName: 'Anna Kirk',
+    BudgetWorkHours: budget,
+    ProjectActualHours: actual,
+    TasksBudgetHours: 0,
+    AllocationsBudgetHours: 0,
+    StatusId: 2,
+    StatusName: 'Igangværende',
+    Completion: 0,
+    ContractModels: [''],
+    HourlyRate: 950,
+    ...over,
+  });
+
+  it('lists the projects near or over their hour budget, highest share first, and fits the declared form', async () => {
+    const { gw, fetchImpl } = gateway({
+      [`GET ${BASE}/api/v2/projects`]: {
+        body: v2([
+          project(1, 'Lagerhal Syd', 100, 85.5),
+          project(2, 'Skolevej', 40, 46.25),
+          project(3, 'Intern', 0, 12),
+          project(4, 'Havnegade', 200, 20),
+          project(5, 'Engvej', 10, 8, { ProjectManagerName: '' }),
+        ]),
+      },
+    });
+    const result = await gw.callTool('project_budget_status', {});
+    expect(result.isError, texts(result).join(' ')).toBeUndefined();
+    expect(validatorFor('project_budget_status')(result.structuredContent)).toBe(true);
+    expect(result.structuredContent).toEqual({
+      complete: true,
+      minShare: 0.8,
+      projectCount: 5,
+      withBudgetCount: 4,
+      withoutBudgetCount: 1,
+      overBudgetCount: 1,
+      nearBudgetCount: 3,
+      rowsTotal: 3,
+      rows: [
+        { projectId: '2', name: 'Skolevej', number: 'P-2', customerName: 'Fjordby Byg A/S', projectManagerName: 'Anna Kirk', statusName: 'Igangværende', budgetHours: 40, actualHours: 46.25, remainingHours: -6.25, share: 1.1563 },
+        { projectId: '1', name: 'Lagerhal Syd', number: 'P-1', customerName: 'Fjordby Byg A/S', projectManagerName: 'Anna Kirk', statusName: 'Igangværende', budgetHours: 100, actualHours: 85.5, remainingHours: 14.5, share: 0.855 },
+        { projectId: '5', name: 'Engvej', number: 'P-5', customerName: 'Fjordby Byg A/S', projectManagerName: null, statusName: 'Igangværende', budgetHours: 10, actualHours: 8, remainingHours: 2, share: 0.8 },
+      ],
+    });
+    // Hours only: no rate or amount reaches the answer.
+    expect(JSON.stringify(result)).not.toMatch(/950|HourlyRate/);
+    const url = new URL(String(fetchImpl.mock.calls[0]![0]));
+    expect(url.pathname).toBe('/demo/api/v2/projects');
+    expect(url.searchParams.get('projectStatusIds')).toBe('-1');
+    expect(url.searchParams.get('projectManagerIds')).toBeNull();
+  });
+
+  it('filters by project manager, can include inactive projects, and keeps to limit', async () => {
+    const { gw, fetchImpl } = gateway({
+      [`GET ${BASE}/api/v2/projects`]: { body: v2([project(1, 'A', 10, 9), project(2, 'B', 10, 10), project(3, 'C', 10, 11)]) },
+    });
+    const result = await gw.callTool('project_budget_status', { projectManagerId: 4, includeInactive: true, minShare: 0.5, limit: 2 });
+    const data = result.structuredContent as { rows: Array<{ name: string }>; rowsTotal: number; minShare: number };
+    expect(data.rows.map(r => r.name)).toEqual(['C', 'B']);
+    expect(data.rowsTotal).toBe(3);
+    expect(data.minShare).toBe(0.5);
+    const url = new URL(String(fetchImpl.mock.calls[0]![0]));
+    expect(url.searchParams.get('projectStatusIds')).toBe('-3');
+    expect(url.searchParams.get('projectManagerIds')).toBe('4');
+    expect(url.searchParams.get('isProjectManagerInclusive')).toBe('true');
+  });
+
+  it('has no projects when TimeLog has none, and does not take the list totals for a project', async () => {
+    const { gw } = gateway({ [`GET ${BASE}/api/v2/projects`]: { body: { Properties: { ProjectsCount: '0' }, Links: [] } } });
+    const result = await gw.callTool('project_budget_status', {});
+    expect(validatorFor('project_budget_status')(result.structuredContent)).toBe(true);
+    expect(result.structuredContent).toMatchObject({ complete: true, projectCount: 0, withBudgetCount: 0, rows: [] });
+  });
+
+  it('refuses a share or limit out of range before anything is sent', async () => {
+    const { gw, fetchImpl } = gateway({});
+    expect((await gw.callTool('project_budget_status', { minShare: -1 })).isError).toBe(true);
+    expect((await gw.callTool('project_budget_status', { limit: 0 })).isError).toBe(true);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});

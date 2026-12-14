@@ -187,6 +187,7 @@ describe('gateway export', () => {
       ['get_time_registration', 'read', true],
       ['time_summary', 'read', true],
       ['timesheet_status', 'read', true],
+      ['project_budget_status', 'read', true],
       ['register_time', 'write', false],
       ['update_time', 'write', false],
       ['create_task', 'write', false],

@@ -22,6 +22,7 @@ Writes are turned on with `TIMELOG_ENABLE_WRITES=true` or `policy.enableWrites` 
 | `timelog_get_time_registration` | One time registration. |
 | `timelog_time_summary` | The token user's hours in a period: total, billable, absence, by project, task and day. |
 | `timelog_timesheet_status` | Weekly timesheet status per employee (what the token user may see). |
+| `timelog_project_budget_status` | Projects close to or over their hour budget: budget hours against registered hours, highest share first (what the token user may see). |
 | `timelog_register_time` *(write)* | Register hours on a task, for the token user or, if TimeLog allows it, another employee (through the gateway: for the person in `actAs`). |
 | `timelog_update_time` *(write)* | Correct a registration: hours, day, task, comment or billable. Other fields are kept. |
 | `timelog_create_task` *(write)* | Create a task or a sub-task on a project. |
@@ -29,4 +30,4 @@ Writes are turned on with `TIMELOG_ENABLE_WRITES=true` or `policy.enableWrites` 
 
 `update_time` reads the registration first and sends back every field it does not change, because TimeLog's update replaces them. Projects can be created but not changed: TimeLog's project update replaces every field, and its read model does not include all of them (the invoice language), so a change could reset one. Period reads (`list_time_registrations`, `time_summary`) read every page before they sum; their answer has `complete: false` if TimeLog reports more than 40 pages of 500 (`list_time_registrations` says `incomplete: true`).
 
-`time_summary` and `timesheet_status` answer in a fixed form (MCP `outputSchema`, `src/timelog/outputs.ts`), returned as `structuredContent` too: the period, `complete`, totals over the whole period, and rows with names as text, most hours first (projects, tasks) or by name (employees). Hours are decimal hours, dates `YYYY-MM-DD`, ids strings, a value TimeLog did not give `null`, and timesheet statuses TimeLog's own codes. An answer that does not fit the form is given as text only, behind a note that the call succeeded.
+`time_summary`, `timesheet_status` and `project_budget_status` answer in a fixed form (MCP `outputSchema`, `src/timelog/outputs.ts`), returned as `structuredContent` too: the period, `complete`, totals over the whole period, and rows with names as text, most hours first (projects, tasks) or by name (employees). Hours are decimal hours, dates `YYYY-MM-DD`, ids strings, a value TimeLog did not give `null`, and timesheet statuses TimeLog's own codes. An answer that does not fit the form is given as text only, behind a note that the call succeeded.

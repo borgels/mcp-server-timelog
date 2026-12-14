@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.0
+
+- New read tool `project_budget_status` (`timelog_project_budget_status`): the projects close to or over their hour
+  budget, from TimeLog's project list (REST v2, `GET /api/v2/projects`, one unpaged list of what the token's user may
+  see) with each project's `BudgetWorkHours` and `ProjectActualHours`. Fixed form (`outputSchema`): `complete`,
+  `minShare`, `projectCount`, `withBudgetCount`, `withoutBudgetCount`, `overBudgetCount`, `nearBudgetCount`,
+  `rowsTotal` and `rows` (`projectId`, `name`, `number`, `customerName`, `projectManagerName`, `statusName`,
+  `budgetHours`, `actualHours`, `remainingHours`, `share`), highest share first. Input: `projectManagerId` (employee
+  ID), `includeInactive` (default false: active projects only), `minShare` (default 0.8) and `limit` (default 10, at
+  most 50). Hours only; no amounts, rates or prices.
+
 ## 0.5.0
 
 - `time_summary` and `timesheet_status` answer in a fixed form (MCP `outputSchema`, `src/timelog/outputs.ts`), declared
