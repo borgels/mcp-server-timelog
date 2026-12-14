@@ -10,8 +10,9 @@
   when TimeLog reports more than 40 pages of 500; replaces `incomplete: true`), `totalHours`, `billableHours`,
   `nonBillableHours`, `absenceHours`, `registrationCount`, `projectCount`, and rows `projects` (with number, customer,
   billable hours and registrations), `tasks` and `days` (with billable hours and absence). Ids are strings and a
-  missing name is `null`. Billable hours are never counted above the hours of a registration, and absence is never
-  billable. Replaces `fromDate`, `toDate`, `registrations`, `byProject`, `byTask` and `byDay`.
+  missing name is `null`. Each registration's hours are taken in whole hundredths and every sum is made in
+  hundredths, so billable, not billable and absence add up to the total. Billable hours are never counted above the
+  hours of a registration, and absence is never billable. Replaces `fromDate`, `toDate`, `registrations`, `byProject`, `byTask` and `byDay`.
 - `timesheet_status`: `period`, `complete` (false when TimeLog reports more employees than it sent),
   `employeeCount`, `weekCount`, `statusCounts` (weeks per TimeLog status code) and `employees` by name, each with
   `employeeId`, `name`, `initials`, `departmentName`, `managerName`, `managerInitials` and `weeks` (`weekNumber`,
