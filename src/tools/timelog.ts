@@ -14,7 +14,7 @@ import { formatUnknownError, type SecretRedactor } from '../errors.js';
 import * as api from '../timelog/api.js';
 import { assertCreatorIsPerson, assertOwnTimeReadable, NOT_OWN_REGISTRATION, OTHER_EMPLOYEE, personUserId } from '../timelog/act-as-user.js';
 import type { ActAs } from '../act-as.js';
-import { timeSummaryOutputShape, timesheetStatusOutputShape } from '../timelog/outputs.js';
+import { projectBudgetStatusOutputShape, timeSummaryOutputShape, timesheetStatusOutputShape } from '../timelog/outputs.js';
 import { checkInputPolicy, checkToolPolicy, isToolDisabled, redactInScope, runInCallScope, validatePolicyConfig } from '../timelog/policy.js';
 
 /** TimeLog's identifiers are 32-bit integers. */
@@ -352,6 +352,24 @@ export const TIMELOG_TOOLS: ToolDefinition[] = [
       checkPeriod(input);
       return api.timesheetStatus(client, input);
     },
+  }),
+  defineTool({
+    name: 'timelog_project_budget_status',
+    title: 'Project Budget Status (TimeLog)',
+    description:
+      "Projects close to or over their hour budget: each project's budget hours against the hours registered on it, highest share used first, from minShare (default 0.8) of the budget. Counts the projects with and without a budget and those over it. Active projects only unless includeInactive; optionally for one project manager (employee ID). Hours only, no amounts. Shows what the token's user may see.",
+    inputShape: {
+      projectManagerId: idSchema.optional().describe("Only this project manager's projects (employee ID, as in ProjectManagerId)."),
+      includeInactive: z.boolean().optional().describe('Also inactive projects. Default false.'),
+      minShare: z.number().min(0).max(10).optional().describe('List projects from this share of the budget used (0.8 = 80 %). Default 0.8.'),
+      limit: z.number().int().min(1).max(50).optional().describe('Most projects to list. Default 10.'),
+    },
+    outputShape: projectBudgetStatusOutputShape,
+    annotations: READ_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Listed projects against their hour budget.',
+    upstream: [{ access: 'read', method: 'GET', path: '/api/v2/projects' }],
+    handler: async (client, input) => api.projectBudgetStatus(client, input),
   }),
   defineTool({
     name: 'timelog_register_time',

@@ -33,6 +33,11 @@ Uses `timelog_list_time_registrations` and `timelog_update_time`.
 
 Uses `timelog_timesheet_status`.
 
+**"Which of my projects are close to their budget?"**
+> 2 of 9: *Harbour Lofts* has used 46 of 40 hours, and *Mill Street* 86 of 100.
+
+Uses `timelog_project_budget_status`.
+
 **"Create a project for Fjord Logistics from the fixed-price template, and add the tasks Analysis, Build and Test."**
 > Project *Fjord Logistics, new portal* created from the template, with the three tasks.
 

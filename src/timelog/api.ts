@@ -540,6 +540,102 @@ export async function timesheetStatus(
   };
 }
 
+/** TimeLog's REST v2, for the project list with hour budgets (GET /api/v2/projects). */
+export const API_V2 = '/api/v2';
+
+/** TimeLog's own filter codes for project status in the v2 list (not StatusId): -1 active, -3 all. */
+const ACTIVE_PROJECTS = -1;
+const ALL_PROJECTS = -3;
+
+/** A finite number of hours, or undefined. */
+function hoursValue(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+/**
+ * Projects against their hour budget, in the fixed form of timelog_project_budget_status (src/timelog/outputs.ts):
+ * TimeLog's project list (REST v2, one unpaged list of what the token's user may see) with each project's budget
+ * hours and registered hours. Projects at or above `minShare` of a budget above 0 are rows, highest share first.
+ * Only hours: no amounts, rates or prices are read into the answer.
+ */
+export async function projectBudgetStatus(
+  client: UpstreamClient,
+  input: { projectManagerId?: number; includeInactive?: boolean; minShare?: number; limit?: number },
+): Promise<unknown> {
+  const minShare = input.minShare ?? 0.8;
+  const limit = input.limit ?? 10;
+  const body = await client.get(`${API_V2}/projects`, {
+    projectStatusIds: input.includeInactive ? ALL_PROJECTS : ACTIVE_PROJECTS,
+    isProjectStatusInclusive: true,
+    projectManagerIds: input.projectManagerId,
+    isProjectManagerInclusive: input.projectManagerId === undefined ? undefined : true,
+  });
+  // Without Entities TimeLog has no project (ProjectsCount "0"); the list-level Properties are not a project.
+  const items = isObject(body) && Array.isArray(body.Entities) ? unwrapList(body).items : [];
+  let withBudget = 0;
+  let withoutBudget = 0;
+  let over = 0;
+  let read = 0;
+  const near: Array<{
+    projectId: string | null;
+    name: string | null;
+    number: string | null;
+    customerName: string | null;
+    projectManagerName: string | null;
+    statusName: string | null;
+    budgetHours: number;
+    actualHours: number;
+    remainingHours: number;
+    share: number;
+    ratio: number;
+  }> = [];
+  for (const item of items) {
+    if (!isObject(item)) continue;
+    read += 1;
+    const budget = hoursValue(item.BudgetWorkHours);
+    const actual = hoursValue(item.ProjectActualHours);
+    // In whole hundredths, so budget, actual and remaining always add up. A budget below half a hundredth is none.
+    const budgetH = budget === undefined ? 0 : Math.round(budget * 100);
+    if (budgetH <= 0) {
+      withoutBudget += 1;
+      continue;
+    }
+    withBudget += 1;
+    const actualH = actual !== undefined && actual > 0 ? Math.round(actual * 100) : 0;
+    if (actualH > budgetH) over += 1;
+    // The threshold and the order use the exact ratio; the answer shows it rounded to four decimals.
+    const ratio = actualH / budgetH;
+    if (ratio < minShare) continue;
+    near.push({
+      projectId: idText(item.ProjectId),
+      name: textOf(item.Name),
+      number: textOf(item.No),
+      customerName: textOf(item.CustomerName),
+      projectManagerName: textOf(item.ProjectManagerName),
+      statusName: textOf(item.StatusName),
+      budgetHours: fromHundredths(budgetH),
+      actualHours: fromHundredths(actualH),
+      remainingHours: fromHundredths(budgetH - actualH),
+      share: Math.round(ratio * 10_000) / 10_000,
+      ratio,
+    });
+  }
+  near.sort((a, b) => b.ratio - a.ratio || b.actualHours - a.actualHours || (a.name ?? '').localeCompare(b.name ?? '', 'da'));
+  // An answer that is not TimeLog's list (no Entities and no count of none) is not called complete.
+  const complete = isObject(body) && (Array.isArray(body.Entities) || (isObject(body.Properties) && String(body.Properties.ProjectsCount ?? '') === '0'));
+  return {
+    complete,
+    minShare,
+    projectCount: read,
+    withBudgetCount: withBudget,
+    withoutBudgetCount: withoutBudget,
+    overBudgetCount: over,
+    nearBudgetCount: near.length,
+    rowsTotal: near.length,
+    rows: near.slice(0, limit).map(({ ratio: _ratio, ...row }) => row),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Changes
 // ---------------------------------------------------------------------------
