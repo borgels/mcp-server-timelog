@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.5.0
+
+- `time_summary` and `timesheet_status` answer in a fixed form (MCP `outputSchema`, `src/timelog/outputs.ts`), declared
+  on the MCP server's tools and as `outputSchema` in `timelogToolCatalog` and `timelogGatewayTools`, so a host can check
+  each answer and build a card from it. A successful call returns the data as `structuredContent` too; an answer that
+  does not fit is given as text only, behind a note that the call succeeded.
+- `time_summary`: `period: { from, to }`, `timeZone` (null: TimeLog's REST API does not give one), `complete` (false
+  when TimeLog reports more than 40 pages of 500; replaces `incomplete: true`), `totalHours`, `billableHours`,
+  `nonBillableHours`, `absenceHours`, `registrationCount`, `projectCount`, and rows `projects` (with number, customer,
+  billable hours and registrations), `tasks` and `days` (with billable hours and absence). Ids are strings and a
+  missing name is `null`. Billable hours are never counted above the hours of a registration, and absence is never
+  billable. Replaces `fromDate`, `toDate`, `registrations`, `byProject`, `byTask` and `byDay`.
+- `timesheet_status`: `period`, `complete` (false when TimeLog reports more employees than it sent),
+  `employeeCount`, `weekCount`, `statusCounts` (weeks per TimeLog status code) and `employees` by name, each with
+  `employeeId`, `name`, `initials`, `departmentName`, `managerName`, `managerInitials` and `weeks` (`weekNumber`,
+  `status`, `startDate`, `endDate` as `YYYY-MM-DD`) in date order. Replaces TimeLog's field names in the answer.
+
 ## 0.4.0
 
 - Gateway: changes are made as the person the host names. A host passes

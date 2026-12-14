@@ -378,50 +378,111 @@ function round2(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
-/** Hours of the token's user in a period: in total, billable, by project, by task and by day; absence as one sum. */
+/** An id as a string (the fixed forms' convention); null when TimeLog gave none. */
+function idText(value: unknown): string | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  if (typeof value === 'string' && value.trim() !== '') return value.trim();
+  return null;
+}
+
+function textOf(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
+}
+
+/** The date part of TimeLog's date-time (`2026-11-03T00:00:00`); null for anything else. */
+function dateOf(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const match = /^(\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01]))(?:$|T)/.exec(value.trim());
+  return match?.[1] ?? null;
+}
+
+/** Hours that can be summed: a finite number of 0 or more (TimeLog's Hours), else 0. */
+function positiveHours(value: unknown): number {
+  const hours = hoursOf(value);
+  return hours > 0 ? hours : 0;
+}
+
+/**
+ * Hours of the token's user in a period, in the fixed form of timelog_time_summary (src/timelog/outputs.ts): in total,
+ * billable, not billable and absence as one sum, and by project, by task and by day. Every page of the period is read
+ * before anything is summed; `complete` is false only when TimeLog reports more pages than are read.
+ */
 export async function timeSummary(client: UpstreamClient, input: Period): Promise<unknown> {
   const { registrations, complete } = await ownRegistrations(client, input);
   let total = 0;
   let billable = 0;
   let absence = 0;
-  const byProject = new Map<string, { ProjectID: unknown; ProjectName: unknown; CustomerName: unknown; hours: number }>();
-  const byTask = new Map<string, { TaskID: unknown; TaskName: unknown; ProjectName: unknown; hours: number }>();
-  const byDay = new Map<string, number>();
+  type ProjectRow = { projectId: string | null; name: string | null; number: string | null; customerName: string | null; hours: number; billableHours: number; registrationCount: number };
+  type TaskRow = { taskId: string | null; name: string | null; projectId: string | null; projectName: string | null; hours: number; billableHours: number };
+  type DayRow = { date: string; hours: number; billableHours: number; absenceHours: number };
+  const byProject = new Map<string, ProjectRow>();
+  const byTask = new Map<string, TaskRow>();
+  const byDay = new Map<string, DayRow>();
   for (const r of registrations) {
-    const hours = hoursOf(r.Hours);
+    const hours = positiveHours(r.Hours);
+    const isAbsence = r.IsAbsence === true;
+    // Billable hours are never more than the hours of the registration, and absence is never billable.
+    const billableHours = isAbsence ? 0 : Math.min(positiveHours(r.BillableHours), hours);
     total += hours;
-    const day = typeof r.Date === 'string' ? r.Date.slice(0, 10) : 'unknown';
-    byDay.set(day, (byDay.get(day) ?? 0) + hours);
-    if (r.IsAbsence === true) {
-      absence += hours;
-      continue;
+    billable += billableHours;
+    if (isAbsence) absence += hours;
+    const day = dateOf(r.Date);
+    if (day !== null) {
+      const d = byDay.get(day) ?? { date: day, hours: 0, billableHours: 0, absenceHours: 0 };
+      d.hours += hours;
+      d.billableHours += billableHours;
+      if (isAbsence) d.absenceHours += hours;
+      byDay.set(day, d);
     }
-    billable += hoursOf(r.BillableHours);
-    const projectKey = String(r.ProjectID ?? 'none');
-    const p = byProject.get(projectKey) ?? { ProjectID: r.ProjectID, ProjectName: r.ProjectName, CustomerName: r.CustomerName, hours: 0 };
+    if (isAbsence) continue;
+    const projectId = idText(r.ProjectID);
+    const projectName = textOf(r.ProjectName);
+    const p = byProject.get(projectId ?? '') ?? {
+      projectId,
+      name: projectName,
+      number: textOf(r.ProjectNo),
+      customerName: textOf(r.CustomerName),
+      hours: 0,
+      billableHours: 0,
+      registrationCount: 0,
+    };
     p.hours += hours;
-    byProject.set(projectKey, p);
-    const taskKey = String(r.TaskID ?? 'none');
-    const t = byTask.get(taskKey) ?? { TaskID: r.TaskID, TaskName: r.TaskName, ProjectName: r.ProjectName, hours: 0 };
+    p.billableHours += billableHours;
+    p.registrationCount += 1;
+    byProject.set(projectId ?? '', p);
+    const taskId = idText(r.TaskID);
+    const t = byTask.get(taskId ?? '') ?? { taskId, name: textOf(r.TaskName), projectId, projectName, hours: 0, billableHours: 0 };
     t.hours += hours;
-    byTask.set(taskKey, t);
+    t.billableHours += billableHours;
+    byTask.set(taskId ?? '', t);
   }
-  const sorted = <T extends { hours: number }>(values: Iterable<T>) =>
-    [...values].sort((a, b) => b.hours - a.hours).map(v => ({ ...v, hours: round2(v.hours) }));
+  const mostHoursFirst = <T extends { hours: number; billableHours: number; name: string | null }>(values: Iterable<T>) =>
+    [...values]
+      .sort((a, b) => b.hours - a.hours || (a.name ?? '').localeCompare(b.name ?? '', 'da'))
+      .map(v => ({ ...v, hours: round2(v.hours), billableHours: round2(v.billableHours) }));
+  const projects = mostHoursFirst(byProject.values());
   return {
-    fromDate: input.fromDate,
-    toDate: input.toDate,
+    period: { from: input.fromDate, to: input.toDate },
+    timeZone: null,
+    complete,
     totalHours: round2(total),
     billableHours: round2(billable),
+    nonBillableHours: Math.max(0, round2(total - billable - absence)),
     absenceHours: round2(absence),
-    registrations: registrations.length,
-    byProject: sorted(byProject.values()),
-    byTask: sorted(byTask.values()),
-    byDay: [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, hours]) => ({ date, hours: round2(hours) })),
-    ...(complete ? {} : { incomplete: true }),
+    registrationCount: registrations.length,
+    projectCount: projects.length,
+    projects,
+    tasks: mostHoursFirst(byTask.values()),
+    days: [...byDay.values()]
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map(d => ({ date: d.date, hours: round2(d.hours), billableHours: round2(d.billableHours), absenceHours: round2(d.absenceHours) })),
   };
 }
 
+/**
+ * Weekly timesheet status per employee, in the fixed form of timelog_timesheet_status (src/timelog/outputs.ts). The
+ * statuses are TimeLog's own codes; `complete` is false when TimeLog reports more employees than it sent.
+ */
 export async function timesheetStatus(
   client: UpstreamClient,
   input: Period & { employeeId?: number; departmentId?: number },
@@ -434,7 +495,45 @@ export async function timesheetStatus(
       departmentId: input.departmentId,
     }),
   );
-  return { fromDate: input.fromDate, toDate: input.toDate, ...listResult('employees', reduceAll(items, timesheet), paging) };
+  const employees = reduceAll(items, timesheet).map(e => ({
+    employeeId: idText(e.EmployeeUserID),
+    name: textOf(e.DisplayName),
+    initials: textOf(e.Initials),
+    departmentName: textOf(e.EmployeeDepartmentName),
+    managerName: textOf(e.ManagerDisplayName),
+    managerInitials: textOf(e.ManagerInitials),
+    weeks: (Array.isArray(e.Weeks) ? e.Weeks.filter(isObject) : [])
+      .map(w => ({
+        weekNumber: typeof w.WeekNumber === 'number' && Number.isInteger(w.WeekNumber) ? w.WeekNumber : null,
+        status: textOf(w.TimesheetStatus),
+        startDate: dateOf(w.StartDate),
+        endDate: dateOf(w.EndDate),
+      }))
+      .sort((a, b) => (a.startDate ?? '').localeCompare(b.startDate ?? '') || (a.weekNumber ?? 0) - (b.weekNumber ?? 0)),
+  }));
+  employees.sort((a, b) => (a.name ?? a.initials ?? '').localeCompare(b.name ?? b.initials ?? '', 'da'));
+  const statuses = new Map<string | null, number>();
+  let weekCount = 0;
+  for (const e of employees) {
+    for (const w of e.weeks) {
+      weekCount += 1;
+      statuses.set(w.status, (statuses.get(w.status) ?? 0) + 1);
+    }
+  }
+  const sent = items.length;
+  const complete =
+    (paging.totalRecords === undefined || paging.totalRecords <= sent) && (paging.totalPages === undefined || paging.totalPages <= 1);
+  return {
+    period: { from: input.fromDate, to: input.toDate },
+    complete,
+    employeeCount: employees.length,
+    weekCount,
+    statusCounts: [...statuses.entries()]
+      .map(([status, weeks]) => ({ status, weeks }))
+      // Most weeks first; a week without a status after the others with as many.
+      .sort((a, b) => b.weeks - a.weeks || Number(a.status === null) - Number(b.status === null) || (a.status ?? '').localeCompare(b.status ?? '')),
+    employees,
+  };
 }
 
 // ---------------------------------------------------------------------------

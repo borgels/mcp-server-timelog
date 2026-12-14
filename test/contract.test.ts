@@ -340,20 +340,33 @@ describe('reads, shaped as TimeLog answers', () => {
     const { gw } = upstream({ 'GET /api/v1/time-tracking-item/get-by-date': { body: list([WORK, more, ABSENCE]) } });
     const result = await gw.callTool('time_summary', { fromDate: '2026-11-02', toDate: '2026-11-06' });
     expect(result.structuredContent).toEqual({
-      fromDate: '2026-11-02',
-      toDate: '2026-11-06',
+      period: { from: '2026-11-02', to: '2026-11-06' },
+      timeZone: null,
+      complete: true,
       totalHours: 13.9,
       billableHours: 2.5,
+      nonBillableHours: 4,
       absenceHours: 7.4,
-      registrations: 3,
-      byProject: [{ ProjectID: 1, ProjectName: 'Ny hjemmeside', CustomerName: 'Nordlys Rådgivning ApS', hours: 6.5 }],
-      byTask: [
-        { TaskID: 6, TaskName: 'Udvikling', ProjectName: 'Ny hjemmeside', hours: 4 },
-        { TaskID: 5, TaskName: 'Design', ProjectName: 'Ny hjemmeside', hours: 2.5 },
+      registrationCount: 3,
+      projectCount: 1,
+      projects: [
+        {
+          projectId: '1',
+          name: 'Ny hjemmeside',
+          number: 'P-2026-01',
+          customerName: 'Nordlys Rådgivning ApS',
+          hours: 6.5,
+          billableHours: 2.5,
+          registrationCount: 2,
+        },
       ],
-      byDay: [
-        { date: '2026-11-03', hours: 6.5 },
-        { date: '2026-11-04', hours: 7.4 },
+      tasks: [
+        { taskId: '6', name: 'Udvikling', projectId: '1', projectName: 'Ny hjemmeside', hours: 4, billableHours: 0 },
+        { taskId: '5', name: 'Design', projectId: '1', projectName: 'Ny hjemmeside', hours: 2.5, billableHours: 2.5 },
+      ],
+      days: [
+        { date: '2026-11-03', hours: 6.5, billableHours: 2.5, absenceHours: 0 },
+        { date: '2026-11-04', hours: 7.4, billableHours: 0, absenceHours: 7.4 },
       ],
     });
   });
@@ -369,8 +382,7 @@ describe('reads, shaped as TimeLog answers', () => {
     });
     const gw = createTimelogGateway({ apiKey: KEY, baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch, maxAttempts: 1, policy: {} });
     const summary = await gw.callTool('time_summary', { fromDate: '2026-11-02', toDate: '2026-11-06' });
-    expect(summary.structuredContent).toMatchObject({ totalHours: 5, billableHours: 2, registrations: 2 });
-    expect(summary.structuredContent).not.toHaveProperty('incomplete');
+    expect(summary.structuredContent).toMatchObject({ totalHours: 5, billableHours: 2, registrationCount: 2, complete: true });
     const listed = await gw.callTool('list_time_registrations', { fromDate: '2026-11-02', toDate: '2026-11-06' });
     expect(listed.structuredContent).toMatchObject({ count: 2 });
     expect(pages).toEqual(['1', '2', '1', '2']);
@@ -381,7 +393,7 @@ describe('reads, shaped as TimeLog answers', () => {
     const fetchImpl = vi.fn(async () => Response.json(endless));
     const gw = createTimelogGateway({ apiKey: KEY, baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch, maxAttempts: 1, policy: {} });
     const summary = await gw.callTool('time_summary', { fromDate: '2026-01-01', toDate: '2026-12-31' });
-    expect(summary.structuredContent).toMatchObject({ incomplete: true });
+    expect(summary.structuredContent).toMatchObject({ complete: false, registrationCount: 40, totalHours: 40 });
     expect(fetchImpl).toHaveBeenCalledTimes(40);
   });
 
@@ -405,17 +417,24 @@ describe('reads, shaped as TimeLog answers', () => {
     });
     const result = await gw.callTool('timesheet_status', { fromDate: '2026-11-02', toDate: '2026-11-30', departmentId: 2 });
     expect(calls[0]?.query).toEqual({ startDate: '2026-11-02', endDate: '2026-11-30', departmentId: '2' });
-    expect((result.structuredContent as { employees: unknown[] }).employees).toEqual([
-      {
-        EmployeeUserID: 9,
-        Initials: 'MH',
-        DisplayName: 'Mette Holm',
-        EmployeeDepartmentName: 'Rådgivning',
-        ManagerInitials: 'JB',
-        ManagerDisplayName: 'Jonas Berg',
-        Weeks: [{ WeekNumber: 45, TimesheetStatus: 'Approved', StartDate: '2026-11-02T00:00:00', EndDate: '2026-11-08T00:00:00' }],
-      },
-    ]);
+    expect(result.structuredContent).toEqual({
+      period: { from: '2026-11-02', to: '2026-11-30' },
+      complete: true,
+      employeeCount: 1,
+      weekCount: 1,
+      statusCounts: [{ status: 'Approved', weeks: 1 }],
+      employees: [
+        {
+          employeeId: '9',
+          name: 'Mette Holm',
+          initials: 'MH',
+          departmentName: 'Rådgivning',
+          managerName: 'Jonas Berg',
+          managerInitials: 'JB',
+          weeks: [{ weekNumber: 45, status: 'Approved', startDate: '2026-11-02', endDate: '2026-11-08' }],
+        },
+      ],
+    });
   });
 });
 
