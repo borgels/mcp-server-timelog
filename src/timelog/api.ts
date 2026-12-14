@@ -467,7 +467,8 @@ export async function timeSummary(client: UpstreamClient, input: Period): Promis
     complete,
     totalHours: round2(total),
     billableHours: round2(billable),
-    nonBillableHours: Math.max(0, round2(total - billable - absence)),
+    // From the rounded totals in whole hundredths, so the three parts always add up to the total shown.
+    nonBillableHours: Math.max(0, Math.round(round2(total) * 100) - Math.round(round2(billable) * 100) - Math.round(round2(absence) * 100)) / 100,
     absenceHours: round2(absence),
     registrationCount: registrations.length,
     projectCount: projects.length,

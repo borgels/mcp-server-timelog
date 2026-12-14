@@ -18,6 +18,7 @@ import {
   TIMELOG_TOOLS,
   executeTool,
   findTool,
+  OUTPUT_NOT_IN_FORM_NOTE,
   validateStartupConfig,
   type CallContext,
   type ToolDefinition,
@@ -321,8 +322,11 @@ function buildGateway(options: TimelogGatewayOptions, apiKey: string) {
           result => {
             // The data also goes into the text, built from this final, redacted copy, so the sink check covers it.
             const final = withDataInText(
-              withFailureInForm(
-                JSON.parse(JSON.stringify(redactDeep(redactDeep(result, redactor), redactor))) as GatewayToolResult,
+              inForm(
+                toolName,
+                withFailureInForm(
+                  JSON.parse(JSON.stringify(redactDeep(redactDeep(result, redactor), redactor))) as GatewayToolResult,
+                ),
               ),
             );
             return leaksSecret(final, redactor) ? withheldResult() : final;
@@ -393,6 +397,27 @@ function withDataInText(result: GatewayToolResult): GatewayToolResult {
   return {
     ...result,
     content: [{ type: 'text', text: `${summary}\n\n${JSON.stringify(result.structuredContent)}` }, ...rest],
+  };
+}
+
+/**
+ * A successful answer of a tool with a fixed form, checked against the form after redaction (redaction can change a
+ * value). One that no longer fits goes on as text only, behind a note that the call succeeded, without
+ * structuredContent; it is never refused.
+ */
+function inForm(toolName: string, result: GatewayToolResult): GatewayToolResult {
+  if (result.isError || result.structuredContent === undefined) return result;
+  const name = typeof toolName === 'string' ? toolName.trim() : '';
+  const tool = name ? findTool(`${TOOL_PREFIX}${stripPrefix(name)}`) : undefined;
+  if (!tool?.outputSchema || tool.outputSchema.safeParse(result.structuredContent).success) return result;
+  const { structuredContent, content, ...rest } = result;
+  const [first, ...others] = content;
+  return {
+    ...rest,
+    content: [
+      { type: 'text', text: `${first?.text ?? ''}\n\n${OUTPUT_NOT_IN_FORM_NOTE}\n\n${JSON.stringify(structuredContent)}` },
+      ...others,
+    ],
   };
 }
 

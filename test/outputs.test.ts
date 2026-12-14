@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Ajv } from 'ajv';
 import { createTimelogGateway, timelogGatewayTools, timelogToolCatalog } from '../src/gateway.js';
 import { findTool, mcpToolResult, OUTPUT_NOT_IN_FORM_NOTE } from '../src/tools/timelog.js';
@@ -122,6 +122,16 @@ describe('time_summary', () => {
     ]);
   });
 
+  it('the parts add up to the total in whole hundredths', async () => {
+    const { gw } = gateway({
+      [`GET ${BASE}/api/v1/time-tracking-item/get-by-date`]: { body: list([work({ Hours: 1.01, BillableHours: 0.505 })]) },
+    });
+    const result = await gw.callTool('time_summary', { fromDate: '2026-12-07', toDate: '2026-12-13' });
+    const data = result.structuredContent as { totalHours: number; billableHours: number; nonBillableHours: number; absenceHours: number };
+    expect(data.totalHours).toBe(1.01);
+    expect(Math.round((data.billableHours + data.nonBillableHours + data.absenceHours) * 100)).toBe(101);
+  });
+
   it('an empty period is complete with zero totals and empty rows', async () => {
     const { gw } = gateway({ [`GET ${BASE}/api/v1/time-tracking-item/get-by-date`]: { body: list([]) } });
     const result = await gw.callTool('time_summary', { fromDate: '2026-12-07', toDate: '2026-12-13' });
@@ -212,6 +222,23 @@ describe('an answer that does not fit the form', () => {
     expect(result.structuredContent).toBeUndefined();
     expect(result.content[0]?.text).toBe(OUTPUT_NOT_IN_FORM_NOTE);
     expect(result.content[1]?.text).toBe(JSON.stringify(bad));
+  });
+
+  it('in the gateway, an answer that no longer fits after redaction goes on as text only, behind the note', async () => {
+    const { gw } = gateway({ [`GET ${BASE}/api/v1/time-tracking-item/get-by-date`]: { body: list([work({})]) } });
+    const schema = findTool('timelog_time_summary')!.outputSchema!;
+    const spy = vi.spyOn(schema, 'safeParse').mockReturnValue({ success: false } as never);
+    try {
+      const result = await gw.callTool('time_summary', { fromDate: '2026-12-07', toDate: '2026-12-13' });
+      expect(result.isError).toBeUndefined();
+      expect(result.structuredContent).toBeUndefined();
+      expect(result.content[0]?.text).toContain(OUTPUT_NOT_IN_FORM_NOTE);
+      expect(result.content[0]?.text).toContain('"totalHours":1');
+    } finally {
+      spy.mockRestore();
+    }
+    const fits = await gw.callTool('time_summary', { fromDate: '2026-12-07', toDate: '2026-12-13' });
+    expect(fits.structuredContent).toMatchObject({ totalHours: 1 });
   });
 
   it('a tool without a form returns text only, as before', () => {

@@ -2,8 +2,7 @@ import { z } from 'zod/v4';
 
 /**
  * The fixed answer forms (MCP outputSchema) of the tools that have one. The handler maps TimeLog's response into exactly
- * this shape, so a host and the AI read hours, dates and totals the same way every time. Conventions (as in
- * borgels/mcp-server-template, src/example/invoices.ts):
+ * this shape, so a host and the AI read hours, dates and totals the same way every time. Conventions:
  *
  * - Hours as decimal hours (`hours`, for example 12.5), rounded to hundredths. TimeLog's own unit; never minutes.
  * - Dates as ISO 8601 dates (YYYY-MM-DD). TimeLog's REST API gives dates without a zone and no time zone of the
