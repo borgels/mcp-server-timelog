@@ -14,6 +14,7 @@ import { formatUnknownError, type SecretRedactor } from '../errors.js';
 import * as api from '../timelog/api.js';
 import { assertCreatorIsPerson, assertOwnTimeReadable, NOT_OWN_REGISTRATION, OTHER_EMPLOYEE, personUserId } from '../timelog/act-as-user.js';
 import type { ActAs } from '../act-as.js';
+import { timeSummaryOutputShape, timesheetStatusOutputShape } from '../timelog/outputs.js';
 import { checkInputPolicy, checkToolPolicy, isToolDisabled, redactInScope, runInCallScope, validatePolicyConfig } from '../timelog/policy.js';
 
 /** TimeLog's identifiers are 32-bit integers. */
@@ -89,6 +90,13 @@ export interface ToolDefinition<S extends z.ZodRawShape = z.ZodRawShape> {
   /** Strict object built from inputShape: unknown arguments are rejected. */
   inputSchema: z.ZodObject;
   annotations: ToolAnnotations;
+  /**
+   * The fixed form of the tool's answer (MCP outputSchema), when it has one (src/timelog/outputs.ts): the handler maps
+   * TimeLog's response into exactly this shape. Declared on the MCP server's tool and in the gateway catalog.
+   */
+  outputShape?: z.ZodRawShape;
+  /** Strict object built from outputShape. */
+  outputSchema?: z.ZodObject;
   /** Whether the result carries upstream content (vs. server metadata). */
   returnsUpstreamContent: boolean;
   /** Short human-readable summary used by the gateway result text. */
@@ -109,7 +117,9 @@ export interface ToolDefinition<S extends z.ZodRawShape = z.ZodRawShape> {
   handler: (client: UpstreamClient, input: z.infer<z.ZodObject<S>>) => Promise<unknown>;
 }
 
-function defineTool<S extends z.ZodRawShape>(definition: Omit<ToolDefinition<S>, 'inputSchema'>): ToolDefinition {
+function defineTool<S extends z.ZodRawShape>(
+  definition: Omit<ToolDefinition<S>, 'inputSchema' | 'outputSchema'>,
+): ToolDefinition {
   const description = definition.returnsUpstreamContent
     ? `${definition.description} ${UNTRUSTED_CONTENT_NOTE}`
     : definition.description;
@@ -117,6 +127,7 @@ function defineTool<S extends z.ZodRawShape>(definition: Omit<ToolDefinition<S>,
     ...definition,
     description,
     inputSchema: z.strictObject(definition.inputShape),
+    ...(definition.outputShape ? { outputSchema: z.strictObject(definition.outputShape) } : {}),
   } as unknown as ToolDefinition;
 }
 
@@ -311,6 +322,7 @@ export const TIMELOG_TOOLS: ToolDefinition[] = [
     description:
       "Report of the token's user's hours in a period: total, billable, absence as one sum, and hours by project, by task and by day. Acting as a person, only when the person is the token's user (TimeLog reads time only for the token's user).",
     inputShape: periodShape(),
+    outputShape: timeSummaryOutputShape,
     annotations: READ_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
     summary: 'Summarised time.',
@@ -331,6 +343,7 @@ export const TIMELOG_TOOLS: ToolDefinition[] = [
       employeeId: idSchema.optional().describe('Only this employee (UserID).'),
       departmentId: idSchema.optional().describe('Only this department.'),
     },
+    outputShape: timesheetStatusOutputShape,
     annotations: READ_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
     summary: 'Listed timesheet status.',
@@ -494,6 +507,7 @@ export function registerTools(server: McpServer, client: RedactingClient): void 
         title: tool.title,
         description: tool.description,
         inputSchema: tool.inputSchema,
+        ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
         annotations: tool.annotations,
       },
       async (input: Record<string, unknown>) => {
@@ -635,10 +649,25 @@ export function compactJson(data: unknown): string {
   return JSON.stringify(data ?? null);
 }
 
-function mcpToolResult(tool: ToolDefinition, data: unknown) {
+/** In front of an answer that did not fit the tool's fixed form: the call went through, the data is below as text. */
+export const OUTPUT_NOT_IN_FORM_NOTE =
+  "The call succeeded, but the answer did not match the tool's declared output form, so it is given as text only below. Do not repeat the call.";
+
+/**
+ * The MCP result of a successful call. A tool with a fixed form returns its data as structuredContent too, after
+ * checking it against the form; the JSON text stays first for clients that read only text. An answer that does not fit
+ * is never refused: it goes on as text only, behind a note that the call succeeded, marked as an error for the protocol
+ * only, because a client that has the form refuses a successful answer without structuredContent (and so does the
+ * SDK's own server).
+ */
+export function mcpToolResult(tool: ToolDefinition, data: unknown) {
   const content: Array<{ type: 'text'; text: string }> = [{ type: 'text', text: compactJson(data) }];
   if (tool.returnsUpstreamContent) {
     content.push({ type: 'text', text: UNTRUSTED_RESULT_NOTE });
   }
-  return { content };
+  if (!tool.outputSchema) return { content };
+  if (!tool.outputSchema.safeParse(data).success) {
+    return { isError: true, content: [{ type: 'text' as const, text: OUTPUT_NOT_IN_FORM_NOTE }, ...content] };
+  }
+  return { content, structuredContent: data as Record<string, unknown> };
 }
