@@ -374,10 +374,6 @@ function hoursOf(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
 
-function round2(value: number): number {
-  return Math.round(value * 100) / 100;
-}
-
 /** An id as a string (the fixed forms' convention); null when TimeLog gave none. */
 function idText(value: unknown): string | null {
   if (typeof value === 'number' && Number.isFinite(value)) return String(value);
@@ -396,10 +392,17 @@ function dateOf(value: unknown): string | null {
   return match?.[1] ?? null;
 }
 
-/** Hours that can be summed: a finite number of 0 or more (TimeLog's Hours), else 0. */
-function positiveHours(value: unknown): number {
+/**
+ * Hours that can be summed, in whole hundredths of an hour: a finite number of 0 or more (TimeLog's Hours), else 0.
+ * Every sum is made in whole hundredths, so the parts always add up to the totals shown.
+ */
+function hundredthsOf(value: unknown): number {
   const hours = hoursOf(value);
-  return hours > 0 ? hours : 0;
+  return hours > 0 ? Math.round(hours * 100) : 0;
+}
+
+function fromHundredths(value: number): number {
+  return value / 100;
 }
 
 /**
@@ -419,10 +422,10 @@ export async function timeSummary(client: UpstreamClient, input: Period): Promis
   const byTask = new Map<string, TaskRow>();
   const byDay = new Map<string, DayRow>();
   for (const r of registrations) {
-    const hours = positiveHours(r.Hours);
+    const hours = hundredthsOf(r.Hours);
     const isAbsence = r.IsAbsence === true;
     // Billable hours are never more than the hours of the registration, and absence is never billable.
-    const billableHours = isAbsence ? 0 : Math.min(positiveHours(r.BillableHours), hours);
+    const billableHours = isAbsence ? 0 : Math.min(hundredthsOf(r.BillableHours), hours);
     total += hours;
     billable += billableHours;
     if (isAbsence) absence += hours;
@@ -459,24 +462,24 @@ export async function timeSummary(client: UpstreamClient, input: Period): Promis
   const mostHoursFirst = <T extends { hours: number; billableHours: number; name: string | null }>(values: Iterable<T>) =>
     [...values]
       .sort((a, b) => b.hours - a.hours || (a.name ?? '').localeCompare(b.name ?? '', 'da'))
-      .map(v => ({ ...v, hours: round2(v.hours), billableHours: round2(v.billableHours) }));
+      .map(v => ({ ...v, hours: fromHundredths(v.hours), billableHours: fromHundredths(v.billableHours) }));
   const projects = mostHoursFirst(byProject.values());
   return {
     period: { from: input.fromDate, to: input.toDate },
     timeZone: null,
     complete,
-    totalHours: round2(total),
-    billableHours: round2(billable),
-    // From the rounded totals in whole hundredths, so the three parts always add up to the total shown.
-    nonBillableHours: Math.max(0, Math.round(round2(total) * 100) - Math.round(round2(billable) * 100) - Math.round(round2(absence) * 100)) / 100,
-    absenceHours: round2(absence),
+    totalHours: fromHundredths(total),
+    billableHours: fromHundredths(billable),
+    // Billable hours are never more than the hours of a registration and absence is never billable, so this is 0 or more.
+    nonBillableHours: fromHundredths(total - billable - absence),
+    absenceHours: fromHundredths(absence),
     registrationCount: registrations.length,
     projectCount: projects.length,
     projects,
     tasks: mostHoursFirst(byTask.values()),
     days: [...byDay.values()]
       .sort((a, b) => a.date.localeCompare(b.date))
-      .map(d => ({ date: d.date, hours: round2(d.hours), billableHours: round2(d.billableHours), absenceHours: round2(d.absenceHours) })),
+      .map(d => ({ date: d.date, hours: fromHundredths(d.hours), billableHours: fromHundredths(d.billableHours), absenceHours: fromHundredths(d.absenceHours) })),
   };
 }
 

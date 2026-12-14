@@ -132,6 +132,24 @@ describe('time_summary', () => {
     expect(Math.round((data.billableHours + data.nonBillableHours + data.absenceHours) * 100)).toBe(101);
   });
 
+  it('billable work and absence of half a hundredth each still add up to the total', async () => {
+    const { gw } = gateway({
+      [`GET ${BASE}/api/v1/time-tracking-item/get-by-date`]: {
+        body: list([
+          work({ Hours: 0.505, BillableHours: 0.505 }),
+          { TimeRegistrationID: 2, Date: '2026-12-08T00:00:00', Hours: 0.505, AbsenceCodeID: 3, UserID: 9 },
+        ]),
+      },
+    });
+    const result = await gw.callTool('time_summary', { fromDate: '2026-12-07', toDate: '2026-12-13' });
+    const data = result.structuredContent as { totalHours: number; billableHours: number; nonBillableHours: number; absenceHours: number };
+    expect(validatorFor('time_summary')(data)).toBe(true);
+    expect(Math.round(data.totalHours * 100)).toBe(
+      Math.round(data.billableHours * 100) + Math.round(data.nonBillableHours * 100) + Math.round(data.absenceHours * 100),
+    );
+    expect(data.nonBillableHours).toBe(0);
+  });
+
   it('an empty period is complete with zero totals and empty rows', async () => {
     const { gw } = gateway({ [`GET ${BASE}/api/v1/time-tracking-item/get-by-date`]: { body: list([]) } });
     const result = await gw.callTool('time_summary', { fromDate: '2026-12-07', toDate: '2026-12-13' });
